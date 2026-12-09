@@ -18,6 +18,8 @@ local VerticalSpan    = require("ui/widget/verticalspan")
 local _               = require("i18n")
 local T               = require("ffi/util").template
 
+local DailySeed            = require("daily_seed")
+local PuzzleStats          = require("puzzle_stats")
 local ScreenBase           = require("screen_base")
 local MenuHelper           = require("menu_helper")
 local KeyboardWidget        = lrequire("common/keyboard_widget")
@@ -41,6 +43,8 @@ Each step must:
 
 Use the on-screen keyboard to enter each next word. Press ↵ to submit, ⌫ to delete.
 Use "Hint" to reveal the next word on a shortest solution path, or "Undo" to take back your last step.
+
+Daily Challenge: the same 4-letter Medium ladder for everyone today (in the game's language).
 ]])
 
 local GAME_RULES_FR = [[
@@ -54,6 +58,8 @@ Chaque étape doit :
 
 Utilisez le clavier à l'écran pour saisir chaque mot suivant. Appuyez sur ↵ pour valider, sur ⌫ pour effacer.
 Utilisez "Indice" pour révéler le mot suivant d'une solution optimale, ou "Annuler" pour revenir en arrière.
+
+Défi du jour : la même échelle de 4 lettres, niveau Moyen, pour tout le monde aujourd'hui (dans la langue du jeu).
 ]]
 
 -- A wider landscape side panel than the fleet default: the keyboard is the
@@ -82,12 +88,22 @@ function WordLadderScreen:serializeState()
     return self.board:serialize()
 end
 
+-- Saves the game. A Daily Challenge is also kept apart ("daily_state"), so
+-- that starting another game and coming back to today's challenge resumes
+-- it instead of dealing it again.
+function WordLadderScreen:_save()
+    local data = self.board:serialize()
+    self.plugin:saveState(data)
+    if self.board.daily then self.plugin:saveSetting("daily_state", data) end
+end
+
 function WordLadderScreen:buildLayout()
     local is_landscape = self:isLandscape()
 
     local title_bar = self:buildTitleBar(_("Word Ladder"), function()
         return {
             { text = _("New game"),             callback = function() self:onNewPuzzle() end },
+            self:makeDailyButtonConfig(),
             { text = self:_difficultyLabel(),   callback = function() self:openDifficultyMenu() end },
             { text = self:_langLabel(),         callback = function() self:openLangMenu() end },
             { text = self:_wordLengthLabel(),   callback = function() self:openWordLengthMenu() end },
@@ -146,6 +162,25 @@ function WordLadderScreen:buildLayout()
     self:updateStatus()
 end
 
+-- Records (game-common's puzzle_stats.lua): ladders the player completed
+-- without a hint, per level; a Daily Challenge completed is reported to the
+-- Dashboard. New ladders start from several menus, not onNewGame: the start
+-- and end words tell one from the next.
+function WordLadderScreen:solveRecord()
+    local b = self.board
+    if not b:isSolved() then return nil end
+    return {
+        level    = b.difficulty,
+        assisted = (b.hints_used or 0) > 0,
+        daily    = b.daily and PuzzleStats.dayOfSeed(b.daily) or false,
+    }
+end
+
+function WordLadderScreen:puzzleKey()
+    local b = self.board
+    return tostring(b.lang) .. ":" .. tostring(b.start_word) .. ">" .. tostring(b.end_word)
+end
+
 -- Every move that can end or reopen the round (submit, Undo, new puzzle)
 -- rebuilds the layout, so the bar follows without a refreshActionBar call.
 function WordLadderScreen:isRoundOver()
@@ -174,7 +209,7 @@ function WordLadderScreen:onVirtualKey(key)
         end
         self:buildLayout()
         UIManager:setDirty(self, function() return "ui", self.dimen end)
-        self.plugin:saveState(self.board:serialize())
+        self:_save()
     elseif key == "⌫" then
         self.board:deleteLetter()
         self.board_widget:refresh()
@@ -186,9 +221,42 @@ function WordLadderScreen:onVirtualKey(key)
     end
 end
 
+-- The player's length and level (a Daily Challenge left on the board has
+-- its own).
+function WordLadderScreen:_lengthSetting()
+    return self.plugin:getSetting("word_length", WordLadderBoard.DEFAULT_WORD_LENGTH)
+end
+
+function WordLadderScreen:_difficultySetting()
+    return self.plugin:getSetting("difficulty", WordLadderBoard.DEFAULT_DIFFICULTY)
+end
+
 function WordLadderScreen:onNewPuzzle()
-    self.board:newPuzzle()
-    self.plugin:saveState(self.board:serialize())
+    self.board:newPuzzle(self:_lengthSetting(), self:_difficultySetting())
+    self:_save()
+    self:buildLayout()
+    UIManager:setDirty(self, function() return "ui", self.dimen end)
+end
+
+-- Today's ladder in the game's language (WordLadderBoard:newDailyGame).
+-- Today's challenge already played -- on screen, or put aside by a game
+-- started since -- is resumed where it was, never dealt again.
+function WordLadderScreen:onDailyGame()
+    local lang  = self.plugin:getLang({ "fr", "en" })
+    local today = DailySeed.today()
+    local board = self.board
+    if not (board.daily == today and board.lang == lang) then
+        self:newPuzzle()  -- records: another puzzle than the one on screen
+        local wins  = board.wins  -- the running count is today's, not the save's
+        local saved = self.plugin:getSetting("daily_state")
+        if not (type(saved) == "table" and tonumber(saved.daily) == today
+                and saved.lang == lang and board:load(saved)) then
+            board.lang = lang
+            board:newDailyGame()
+        end
+        board.wins = wins
+        self:_save()
+    end
     self:buildLayout()
     UIManager:setDirty(self, function() return "ui", self.dimen end)
 end
@@ -200,7 +268,7 @@ function WordLadderScreen:onHint()
     else
         self:updateStatus(_("No hint available."))
     end
-    self.plugin:saveState(self.board:serialize())
+    self:_save()
 end
 
 function WordLadderScreen:onUndo()
@@ -212,7 +280,7 @@ function WordLadderScreen:onUndo()
     else
         self:updateStatus(_("Nothing to undo."))
     end
-    self.plugin:saveState(self.board:serialize())
+    self:_save()
 end
 
 function WordLadderScreen:openLangMenu()
@@ -227,9 +295,9 @@ function WordLadderScreen:openLangMenu()
         parent     = self,
         on_select  = function(lang)
             self.plugin:setLang(lang)
-            self.board = WordLadderBoard:new{ word_length = self.board.word_length, difficulty = self.board.difficulty, lang = lang }
+            self.board = WordLadderBoard:new{ word_length = self:_lengthSetting(), difficulty = self:_difficultySetting(), lang = lang }
             self.board:newPuzzle()
-            self.plugin:saveState(self.board:serialize())
+            self:_save()
             self:buildLayout()
             UIManager:setDirty(self, function() return "ui", self.dimen end)
         end,
@@ -245,13 +313,13 @@ function WordLadderScreen:openWordLengthMenu()
     MenuHelper.openPickerMenu{
         title      = _("Length"),
         items      = items,
-        current_id = self.board.word_length,
+        current_id = self:_lengthSetting(),
         parent     = self,
         on_select  = function(len)
             self.plugin:saveSetting("word_length", len)
-            self.board = WordLadderBoard:new{ word_length = len, difficulty = self.board.difficulty, lang = self.board.lang }
+            self.board = WordLadderBoard:new{ word_length = len, difficulty = self:_difficultySetting(), lang = self.board.lang }
             self.board:newPuzzle()
-            self.plugin:saveState(self.board:serialize())
+            self:_save()
             self:buildLayout()
             UIManager:setDirty(self, function() return "ui", self.dimen end)
         end,
@@ -266,13 +334,12 @@ function WordLadderScreen:openDifficultyMenu()
     MenuHelper.openPickerMenu{
         title      = _("Difficulty"),
         items      = items,
-        current_id = self.board.difficulty,
+        current_id = self:_difficultySetting(),
         parent     = self,
         on_select  = function(id)
             self.plugin:saveSetting("difficulty", id)
-            self.board.difficulty = id
-            self.board:newPuzzle()
-            self.plugin:saveState(self.board:serialize())
+            self.board:newPuzzle(self:_lengthSetting(), id)
+            self:_save()
             self:buildLayout()
             UIManager:setDirty(self, function() return "ui", self.dimen end)
         end,
@@ -291,7 +358,7 @@ function WordLadderScreen:updateStatus(msg)
         -- The board already shows the target and every word so far; the
         -- line stays short enough for the landscape side panel.
         status = self:joinStatus(
-            DIFFICULTY_LABELS[self.board.difficulty],
+            self.board.daily and _("Daily Challenge") or DIFFICULTY_LABELS[self.board.difficulty],
             T(_("Steps: %1"), #self.board.chain - 1))
     end
     ScreenBase.updateStatus(self, status)
@@ -303,11 +370,11 @@ function WordLadderScreen:_langLabel()
 end
 
 function WordLadderScreen:_wordLengthLabel()
-    return T(_("Length: %1"), self.board.word_length)
+    return T(_("Length: %1"), self:_lengthSetting())
 end
 
 function WordLadderScreen:_difficultyLabel()
-    return T(_("Difficulty: %1"), DIFFICULTY_LABELS[self.board.difficulty])
+    return T(_("Difficulty: %1"), DIFFICULTY_LABELS[self:_difficultySetting()])
 end
 
 -- The word lists are only needed while a game is open: drop them when the

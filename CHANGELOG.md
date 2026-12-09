@@ -2,6 +2,29 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.6.0] - 2026-12-09
+
+### Added
+- Records (menu → Records): ladders completed per level, the streak of days
+  with at least one, and the best streak. A puzzle finished with a hint or
+  with the solution shown does not count.
+- Daily Challenge (menu → Daily Challenge, and in the Dashboard's daily
+  rotation): the same ladder for everyone today, always 4 letters at
+  Medium, in the game's language (English and French have their own).
+  Completing it ticks the Dashboard's tile and counts for its streak.
+  Today's challenge resumes where it was, even after another game was
+  started in between.
+
+### Fixed
+- "New game", Difficulty and Length use the length and level chosen in the
+  menu, not those of the game on screen.
+
+### Changed
+- Picks up game-common 1.24.0: the shared Display setting (larger text,
+  thicker grid lines, landscape controls on the left), Records and Daily
+  Challenge solves, board zoom where cells are small.
+
+
 ## [1.5.3] - 2026-12-09
 
 ### Changed

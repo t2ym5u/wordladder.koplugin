@@ -65,6 +65,12 @@ end
 -- this list only, so a blocklisted word (blocklist.lua) is never shown --
 -- it stays in the dictionary, so a player may still step through it.
 local Blocklist = lrequire("blocklist")
+local DailySeed = require("daily_seed")
+
+-- The Daily Challenge's ladder: always this length and level, so everyone
+-- gets the same one today whatever their settings.
+local DAILY_WORD_LENGTH = 4
+local DAILY_DIFFICULTY  = "medium"
 
 local function oneLetterDiff(a, b)
     if #a ~= #b then return false end
@@ -178,6 +184,8 @@ WordLadderBoard.__index = WordLadderBoard
 WordLadderBoard.WORD_LENGTHS        = WORD_LENGTHS
 WordLadderBoard.DEFAULT_WORD_LENGTH = DEFAULT_WORD_LENGTH
 WordLadderBoard.DEFAULT_DIFFICULTY  = DEFAULT_DIFFICULTY
+WordLadderBoard.DAILY_WORD_LENGTH   = DAILY_WORD_LENGTH
+WordLadderBoard.DAILY_DIFFICULTY    = DAILY_DIFFICULTY
 
 function WordLadderBoard:new(opts)
     opts = opts or {}
@@ -193,6 +201,7 @@ function WordLadderBoard:new(opts)
         status        = "playing",
         hints_used    = 0,
         wins          = 0,
+        daily         = nil,  -- DailySeed.today() of a Daily Challenge
     }, self)
     return obj
 end
@@ -255,6 +264,19 @@ function WordLadderBoard:newPuzzle(word_length, difficulty, lang)
     self.current         = {}
     self.status          = best_start and "playing" or "no_puzzle"
     self.hints_used       = 0
+    self.daily            = nil
+end
+
+-- The Daily Challenge: today's ladder of the board's language -- the same
+-- for everyone today (DailySeed.run seeds newPuzzle's draws; the word graph
+-- is in alphabetical order, so the same seed gives the same ladder on every
+-- device), always 4 letters at Medium.
+function WordLadderBoard:newDailyGame()
+    local lang = self.lang == "fr" and "fr" or "en"
+    DailySeed.run("wordladder_" .. lang, function()
+        self:newPuzzle(DAILY_WORD_LENGTH, DAILY_DIFFICULTY, lang)
+    end)
+    self.daily = DailySeed.today()
 end
 
 function WordLadderBoard:typeLetter(ch)
@@ -330,6 +352,7 @@ function WordLadderBoard:serialize()
         status        = self.status,
         hints_used    = self.hints_used,
         wins          = self.wins,
+        daily         = self.daily,
     }
 end
 
@@ -350,6 +373,7 @@ function WordLadderBoard:load(data)
     self.status             = data.status or "playing"
     self.hints_used          = data.hints_used or 0
     self.wins                = data.wins or 0
+    self.daily               = tonumber(data.daily)
     return true
 end
 
